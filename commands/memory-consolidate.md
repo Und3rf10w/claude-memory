@@ -1,4 +1,5 @@
 ---
+name: memory-consolidate
 description: "Review all memory files and suggest merging overlapping entries, removing stale ones, and shortening oversized MEMORY.md index entries. Produces an actionable consolidation plan."
 argument-hint: "[--dry-run | --apply]"
 ---
@@ -7,11 +8,12 @@ Review memory files and produce a consolidation plan. Default mode is `--dry-run
 
 ## Step 1: Find and Read Memory Files
 
-Compute the memory directory path:
-- BASE = value of `$CLAUDE_CONFIG_DIR` environment variable, or `~/.claude` if not set
-- Get the current project root (git root or working directory)
-- Sanitize the project root: replace all non-alphanumeric characters with `-` using `tr`
-- Memory dir = `$BASE/projects/<sanitized-path>/memory/`
+Compute the memory directory path (check overrides in order):
+1. If `$CLAUDE_COWORK_MEMORY_PATH_OVERRIDE` is set, use it directly as the memory dir
+2. Otherwise, determine BASE: `$CLAUDE_CODE_REMOTE_MEMORY_DIR` (remote sessions) or `$CLAUDE_CONFIG_DIR` or `~/.claude`
+3. Get the current project root (git root or working directory)
+4. Sanitize the project root: replace all non-alphanumeric characters with `-`
+5. Memory dir = `$BASE/projects/<sanitized-path>/memory/`
 
 Read all `.md` files in the memory directory, including `MEMORY.md`. For each topic file, extract:
 - Frontmatter fields: `name`, `description`, `type`
@@ -80,7 +82,9 @@ If the `--apply` flag was passed:
 1. Present the full plan from Step 3
 2. Ask for explicit user confirmation before making any changes: "Shall I apply this consolidation plan? (yes/no)"
 3. Only proceed after the user confirms
-4. For each merge: write the merged file, update MEMORY.md, then delete the source files
+4. For each merge:
+   0. Create a backup of all memory files: copy the entire memory directory to `<memory-parent>/memory-backup-YYYY-MM-DD-HHMMSS/`. Report the backup path to the user. If the backup fails, abort.
+   - Write the merged file, update MEMORY.md, then delete the source files. After writing each merged file, verify it exists and is non-empty (read it back) before deleting source files. If any write fails, abort consolidation and direct the user to the backup.
 5. For each stale removal: confirm individually for each file before deleting
 6. For each MEMORY.md entry shortening: apply the edit
 7. For missing metadata: apply frontmatter fixes

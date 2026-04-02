@@ -11,12 +11,13 @@ Search past session transcripts for the provided search term by following these 
 
 ## Step 1: Locate the Session Directory
 
-Compute the session directory path:
-- BASE = value of `$CLAUDE_CONFIG_DIR` environment variable, or `~/.claude` if not set
-- Get the current project root (git root or working directory)
-- Sanitize the project root path: replace all non-alphanumeric characters with `-` using `tr`
-- Session directory = `$BASE/projects/<sanitized-path>/`
-- Session files are `*.jsonl` files in that directory (filenames are UUIDs)
+Compute the session directory path (check overrides in order):
+1. If `$CLAUDE_COWORK_MEMORY_PATH_OVERRIDE` is set, derive the session dir by going to its parent directory (the project dir): use `dirname <override-path>` if the override ends in `/memory`, otherwise compute the project dir independently using BASE + sanitized path.
+2. Otherwise, determine BASE: `$CLAUDE_CODE_REMOTE_MEMORY_DIR` (remote sessions) or `$CLAUDE_CONFIG_DIR` or `~/.claude`
+3. Get the current project root (git root or working directory)
+4. Sanitize the project root path: replace all non-alphanumeric characters with `-`
+5. Session directory = `$BASE/projects/<sanitized-path>/`
+6. Session files are `*.jsonl` files in that directory
 
 If no search term was provided as an argument, ask the user what they want to search for before proceeding.
 
@@ -27,12 +28,14 @@ Use the Grep tool to search all `.jsonl` files in the session directory for the 
 - File glob: `*.jsonl`
 - Use `output_mode: "content"` to get matching lines with context
 
+IMPORTANT: Before passing the search term to Grep, escape any regex special characters. Replace each of these characters with a backslash-escaped version: `.` `*` `+` `?` `[` `]` `(` `)` `{` `}` `^` `$` `|` `\\`. For example, search term `Button.tsx` should become `Button\\.tsx` in the Grep pattern.
+
 Note: Do NOT use the Read tool to read large JSONL files directly — use Grep for efficiency.
 
 ## Step 3: Parse Results
 
 JSONL files contain serialized conversation messages. Each line is a JSON object. When processing matches:
-- Extract the human-readable text content from matched lines
+- Extract the human-readable text content from matched lines. JSONL transcript format: Each line is a JSON object with fields including `type` (e.g., 'assistant', 'human'), and `message` containing `content` — an array of blocks, each with `type: 'text'` and a `text` string field. Extract the `text` fields for human-readable content.
 - Identify the file each match came from (the UUID filename corresponds to a session)
 - Use the file's modification time (mtime) as an approximate session date
 - Group results by file/session for clarity
