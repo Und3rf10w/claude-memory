@@ -67,12 +67,15 @@ if [[ "$TOOL_NAME" == "Edit" && -f "$FILE_PATH" ]]; then
   fi
 fi
 
-# Duplicate check (Write only) — use portable hash to avoid trailing-newline stripping with $()
+# Duplicate check (Write only)
+# Note: $CONTENT has trailing newlines stripped by $() command substitution.
+# To compare consistently, we normalize file contents the same way: read via
+# cat inside $(), which also strips trailing newlines, then hash both sides.
 if [[ "$TOOL_NAME" == "Write" ]]; then
   CONTENT_HASH=$(printf '%s' "$CONTENT" | compute_hash)
 
   if [[ -f "$FILE_PATH" ]]; then
-    existing_hash=$(compute_hash < "$FILE_PATH")
+    existing_hash=$(printf '%s' "$(cat "$FILE_PATH")" | compute_hash)
     if [[ "$existing_hash" == "$CONTENT_HASH" ]]; then
       jq -n '{"decision": "block", "reason": "enhanced-memory: Duplicate write blocked — this memory file already contains exactly this content."}'
       exit 0
@@ -84,14 +87,14 @@ if [[ "$TOOL_NAME" == "Write" ]]; then
     if [[ "$other_file" == "$FILE_PATH" ]]; then
       continue
     fi
-    other_hash=$(compute_hash < "$other_file")
+    other_hash=$(printf '%s' "$(cat "$other_file")" | compute_hash)
     if [[ "$other_hash" == "$CONTENT_HASH" ]]; then
       other_name=$(basename "$other_file")
       jq -n --arg name "$other_name" \
         '{"decision": "block", "reason": ("enhanced-memory: Duplicate write blocked — identical content already exists in memory file " + $name + ".")}'
       exit 0
     fi
-  done < <(find "$MEM_DIR" -maxdepth 2 -name "*.md" ! -name "MEMORY.md" 2>/dev/null)
+  done < <(find "$MEM_DIR" -maxdepth 2 -name "*.md" ! -name "MEMORY.md" 2>/dev/null || true)
 fi
 
 exit 0

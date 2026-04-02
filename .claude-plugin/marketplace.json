@@ -1,0 +1,12 @@
+{
+  "name": "enhanced-memory",
+  "plugins": [
+    {
+      "name": "enhanced-memory",
+      "source": {
+        "source": "directory",
+        "path": "plugin/"
+      }
+    }
+  ]
+}

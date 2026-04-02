@@ -1,0 +1,9 @@
+{
+  "name": "enhanced-memory",
+  "version": "1.0.0",
+  "description": "Adds security scanning, duplicate prevention, capacity dashboard, health reporting, and session search to Claude Code's auto-memory system. Inspired by Hermes Agent's persistent memory features. Note: if autoMemoryDirectory is set in settings.json, also set CLAUDE_COWORK_MEMORY_PATH_OVERRIDE for hooks to detect the correct path.",
+  "author": {
+    "name": "Und3rf10w"
+  },
+  "keywords": ["memory", "security", "capacity", "health", "search"]
+}

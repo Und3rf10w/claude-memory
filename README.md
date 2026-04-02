@@ -261,7 +261,3 @@ All scripts target bash 3.2+ (macOS default) with no bash 4+ features:
 4. **Cross-plugin hook ordering**: When multiple plugins register `PreToolUse` hooks on `Write|Edit`, execution order is undefined. If another plugin blocks a write first, `memory-guard.sh` may not run — but the net outcome (blocked write) is still safe.
 
 5. **`grep -E` pattern coverage**: On systems where `grep -P` is unavailable (macOS BSD grep without Homebrew), the ERE fallback patterns cover all injection and exfiltration patterns using POSIX character classes. However, some edge-case regex behaviors may differ between PCRE and ERE engines.
-
-## License
-
-MIT

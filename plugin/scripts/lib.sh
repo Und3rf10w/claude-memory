@@ -124,7 +124,9 @@ scan_for_threats() {
 }
 
 count_memory_files() {
-  find "$MEM_DIR" -maxdepth 2 -name "*.md" ! -name "MEMORY.md" 2>/dev/null | wc -l | tr -d ' '
+  local count
+  count=$( (find "$MEM_DIR" -maxdepth 2 -name "*.md" ! -name "MEMORY.md" 2>/dev/null || true) | wc -l | tr -d ' ')
+  printf '%s' "${count:-0}"
 }
 
 total_memory_bytes() {
@@ -132,6 +134,6 @@ total_memory_bytes() {
   while IFS= read -r f; do
     bytes=$(wc -c < "$f" 2>/dev/null || echo 0)
     total=$((total + bytes))
-  done < <(find "$MEM_DIR" -maxdepth 2 -name "*.md" ! -name "MEMORY.md" 2>/dev/null)
+  done < <(find "$MEM_DIR" -maxdepth 2 -name "*.md" ! -name "MEMORY.md" 2>/dev/null || true)
   printf '%d' "$total"
 }
