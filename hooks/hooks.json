@@ -1,5 +1,4 @@
 {
-  "description": "Enhanced memory hooks: security scanning on writes, stats reporting after writes, and capacity nudge on session stop.",
   "hooks": {
     "PreToolUse": [
       {
@@ -12,6 +11,17 @@
             "statusMessage": "Scanning memory write..."
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/memory-bash-guard.sh\"",
+            "timeout": 5,
+            "statusMessage": "Checking Bash command for memory writes..."
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -21,19 +31,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/memory-stats.sh\"",
-            "timeout": 10,
-            "async": true
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/capacity-nudge.sh\"",
-            "timeout": 5
+            "timeout": 10
           }
         ]
       }
