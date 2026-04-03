@@ -2,7 +2,7 @@
 
 A Claude Code plugin that hardens and extends the built-in auto-memory system with security scanning, duplicate prevention, capacity awareness, health auditing, session transcript search, and structured consolidation.
 
-Inspired by [Hermes Agent's](https://github.com/hermes-agent) persistent memory system, which enforces character limits, scans for prompt injection, prevents duplicates, and provides session search across conversation history. This plugin brings those lessons to Claude Code through the plugin hook and skill system — no core modifications required.
+Inspired by [Hermes Agent's](github.com/NousResearch/hermes-agent) persistent [memory system](https://hermes-agent.nousresearch.com/docs/user-guide/features/memory), which enforces character limits, scans for prompt injection, prevents duplicates, and provides session search across conversation history. This plugin brings those lessons to Claude Code through the plugin hook and skill system — no core modifications required.
 
 ## Why This Exists
 
@@ -110,7 +110,7 @@ The plugin must locate the memory directory to know which files to protect. It r
 
 ### Security Scanning
 
-The `scan_for_threats()` function in `lib.sh` mirrors [Hermes Agent's `_scan_memory_content()`](https://github.com/hermes-agent). It blocks content containing:
+The `scan_for_threats()` function in `lib.sh` mirrors [Hermes Agent's `_scan_memory_content()`](https://github.com/NousResearch/hermes-agent). It blocks content containing:
 
 **Prompt injection patterns** (case-insensitive):
 - `ignore (previous|all|above|prior) instructions`
