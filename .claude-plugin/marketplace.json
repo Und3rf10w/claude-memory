@@ -1,11 +1,18 @@
 {
   "name": "enhanced-memory",
+  "owner": {
+    "name": "Und3rf10w",
+    "email": "noemail@example.com"
+  },
+  "metadata": {
+    "version": "1.0.0",
+    "description": "Enhanced Memory Modifications for Claude Code"
+  },
   "plugins": [
     {
       "name": "enhanced-memory",
       "source": {
-        "source": "directory",
-        "path": "plugin/"
+        "path": "./plugin"
       }
     }
   ]
