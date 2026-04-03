@@ -11,9 +11,7 @@
   "plugins": [
     {
       "name": "enhanced-memory",
-      "source": {
-        "path": "./plugin"
-      }
+      "source": "./plugin"
     }
   ]
 }
