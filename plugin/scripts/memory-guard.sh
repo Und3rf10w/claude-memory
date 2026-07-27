@@ -55,9 +55,26 @@ fi
 # Split-Edit injection check — project what the file will look like post-edit
 if [[ "$TOOL_NAME" == "Edit" && -f "$FILE_PATH" ]]; then
   OLD_STRING=$(printf '%s' "$HOOK_INPUT" | jq -r '.tool_input.old_string // ""')
+  REPLACE_ALL=$(printf '%s' "$HOOK_INPUT" | jq -r '.tool_input.replace_all // false')
   if [[ -n "$OLD_STRING" && -n "$CONTENT" ]]; then
-    EXISTING=$(cat "$FILE_PATH")
-    PROJECTED="${EXISTING//$OLD_STRING/$CONTENT}"
+    # Literal index/substr replace in perl: bash ${var//pat/rep} is a glob
+    # match with ~quadratic cost (a 50KB file takes minutes, larger never
+    # finishes — the hook times out and the scan silently never runs).
+    # The Edit tool replaces only the first occurrence unless replace_all,
+    # so the projection mirrors that. Strings travel via env, not code text.
+    # Fail-open on error: an empty projection scans clean, matching the
+    # plugin's posture everywhere except lib.sh load.
+    PROJECTED=$(EM_OLD="$OLD_STRING" EM_NEW="$CONTENT" EM_ALL="$REPLACE_ALL" perl -e '
+      local $/; my $data = <STDIN>;
+      my ($old, $new) = ($ENV{EM_OLD}, $ENV{EM_NEW});
+      my ($out, $p) = ("", 0);
+      while ((my $i = index($data, $old, $p)) >= 0) {
+        $out .= substr($data, $p, $i - $p) . $new;
+        $p = $i + length($old);
+        last unless $ENV{EM_ALL} eq "true";
+      }
+      print $out . substr($data, $p);
+    ' < "$FILE_PATH" 2>/dev/null || true)
     PROJECTED_THREAT=$(scan_for_threats "$PROJECTED")
     if [[ -n "$PROJECTED_THREAT" ]]; then
       jq -n --arg reason "enhanced-memory: Memory edit blocked — post-edit file content would contain: ${PROJECTED_THREAT}" \
