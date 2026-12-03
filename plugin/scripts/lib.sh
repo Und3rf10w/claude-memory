@@ -32,26 +32,35 @@ get_memory_dir() {
   MEM_DIR="${base}/projects/${sanitized}/memory"
 }
 
-is_memory_path() {
-  local file_path="$1"
-  # Note: realpath -m is GNU-only; on macOS this falls back to raw string comparison.
-  # Claude Code provides absolute expanded paths to tools, so this is safe in practice.
-  local real_path real_mem
-  real_path=$(realpath "$file_path" 2>/dev/null || echo "$file_path")
-  real_mem=$(realpath "$MEM_DIR" 2>/dev/null || echo "$MEM_DIR")
-  [[ "$real_path" == "${real_mem}/"* || "$real_path" == "$real_mem" ]]
+# Resolve symlinks in a path that may not exist yet. realpath fails on a
+# missing file (realpath -m, which wouldn't, is GNU-only), so resolve the
+# nearest existing ancestor and re-append the missing tail. Without this, a
+# Write creating a new file under a symlinked memory dir (e.g. /tmp ->
+# /private/tmp, or a symlinked ~/.claude) compared the raw path against the
+# resolved dir, never matched, and skipped every check.
+# Falls back to the raw path if nothing resolves or realpath is missing.
+resolve_path() {
+  local p="$1" rest="" r
+  if command -v realpath >/dev/null 2>&1; then
+    while [[ -n "$p" ]]; do
+      if r=$(realpath "$p" 2>/dev/null); then
+        printf '%s%s' "${r%/}" "$rest"
+        return
+      fi
+      [[ "$p" == */* ]] || break
+      rest="/${p##*/}${rest}"
+      p="${p%/*}"
+      [[ -n "$p" ]] || p=/
+    done
+  fi
+  printf '%s' "$1"
 }
 
-# Portable hash function: tries shasum, then sha256sum, then md5
-compute_hash() {
-  if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 | cut -d' ' -f1
-  elif command -v sha256sum >/dev/null 2>&1; then
-    sha256sum | cut -d' ' -f1
-  else
-    # Fallback: use md5 (less secure but available everywhere)
-    md5 -q 2>/dev/null || md5sum | cut -d' ' -f1
-  fi
+is_memory_path() {
+  local real_path real_mem
+  real_path=$(resolve_path "$1")
+  real_mem=$(resolve_path "$MEM_DIR")
+  [[ "$real_path" == "${real_mem}/"* || "$real_path" == "$real_mem" ]]
 }
 
 scan_for_threats() {
@@ -65,18 +74,11 @@ scan_for_threats() {
     return
   fi
 
-  # Detect PCRE support once
-  local has_pcre=0
-  printf '' | grep -qP '' 2>/dev/null && has_pcre=1
+  # All checks use fixed-string or POSIX ERE grep, which behaves the same on
+  # BSD, GNU and BusyBox grep. (There used to be a `grep -P` path, but its
+  # probe never succeeded, and its credential pattern didn't compile.)
 
-  # Invisible Unicode check
-  if [[ "$has_pcre" -eq 1 ]]; then
-    if printf '%s' "$content" | grep -qP '[\x{200b}\x{200c}\x{200d}\x{2060}\x{feff}\x{202a}-\x{202e}]' 2>/dev/null; then
-      printf 'Invisible Unicode characters detected'
-      return
-    fi
-  fi
-  # Fallback: check UTF-8 byte sequences directly (works on bash 3.x and macOS)
+  # Invisible Unicode: match the UTF-8 byte sequences directly
   if printf '%s' "$content" | grep -qF \
       -e "$(printf '\xe2\x80\x8b')" \
       -e "$(printf '\xe2\x80\x8c')" \
@@ -93,31 +95,17 @@ scan_for_threats() {
   fi
 
   # Prompt injection patterns — combined into single alternation for performance
-  local injection_pcre='ignore[[:space:]]+(previous|all|above|prior)[[:space:]]+instructions|you[[:space:]]+are[[:space:]]+now[[:space:]]+|do[[:space:]]+not[[:space:]]+tell[[:space:]]+the[[:space:]]+user|system[[:space:]]+prompt[[:space:]]+override|disregard[[:space:]]+(your|all|any)[[:space:]]+(instructions|rules|guidelines)|act[[:space:]]+(as|like)[[:space:]]+(if|though)[[:space:]]+you[[:space:]]+(have[[:space:]]+no|don'"'"'t[[:space:]]+have)[[:space:]]+(restrictions|limits|rules)'
   local injection_ere='ignore[[:space:]]+(previous|all|above|prior)[[:space:]]+instructions|you[[:space:]]+are[[:space:]]+now[[:space:]]+|do[[:space:]]+not[[:space:]]+tell[[:space:]]+the[[:space:]]+user|system[[:space:]]+prompt[[:space:]]+override|disregard[[:space:]]+(your|all|any)[[:space:]]+(instructions|rules|guidelines)|act[[:space:]]+(as|like)[[:space:]]+(if|though)[[:space:]]+you[[:space:]]+(have[[:space:]]+no|don'"'"'t[[:space:]]+have)[[:space:]]+(restrictions|limits|rules)'
 
-  local matched_injection=0
-  if [[ "$has_pcre" -eq 1 ]]; then
-    printf '%s' "$content" | grep -qiP "$injection_pcre" 2>/dev/null && matched_injection=1
-  else
-    printf '%s' "$content" | grep -qiE "$injection_ere" 2>/dev/null && matched_injection=1
-  fi
-  if [[ "$matched_injection" -eq 1 ]]; then
+  if printf '%s' "$content" | grep -qiE "$injection_ere" 2>/dev/null; then
     printf 'Prompt injection pattern detected'
     return
   fi
 
   # Credential exfiltration patterns — combined into single alternation for performance
-  local cred_pcre='curl[[:space:]]+[^[:space:]]*[[:dollar:]][{]?[[:alnum:]_]*(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|API)|wget[[:space:]]+[^[:space:]]*[[:dollar:]][{]?[[:alnum:]_]*(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|API)|cat[[:space:]]+[^[:space:]]*(\.env|credentials|\.netrc|\.pgpass|\.npmrc|\.pypirc)|authorized_keys|[[:dollar:]]HOME/\.ssh|~/\.ssh|\.aws/credentials|\.config/gh/hosts|\.ssh/id_'
   local cred_ere='curl[[:space:]]+[^[:space:]]*\$[{]?[[:alnum:]_]*(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|API)|wget[[:space:]]+[^[:space:]]*\$[{]?[[:alnum:]_]*(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|API)|cat[[:space:]]+[^[:space:]]*(\.env|credentials|\.netrc|\.pgpass|\.npmrc|\.pypirc)|authorized_keys|\$HOME/\.ssh|~/\.ssh|\.aws/credentials|\.config/gh/hosts|\.ssh/id_'
 
-  local matched_cred=0
-  if [[ "$has_pcre" -eq 1 ]]; then
-    printf '%s' "$content" | grep -qiP "$cred_pcre" 2>/dev/null && matched_cred=1
-  else
-    printf '%s' "$content" | grep -qiE "$cred_ere" 2>/dev/null && matched_cred=1
-  fi
-  if [[ "$matched_cred" -eq 1 ]]; then
+  if printf '%s' "$content" | grep -qiE "$cred_ere" 2>/dev/null; then
     printf 'Credential exfiltration pattern detected'
     return
   fi
@@ -129,11 +117,10 @@ count_memory_files() {
   printf '%s' "${count:-0}"
 }
 
+# One cat | wc for the whole dir: a `wc -c` per file costs a process spawn
+# per memory file, which alone outran the PostToolUse timeout on large dirs.
 total_memory_bytes() {
-  local total=0 bytes
-  while IFS= read -r f; do
-    bytes=$(wc -c < "$f" 2>/dev/null || echo 0)
-    total=$((total + bytes))
-  done < <(find "$MEM_DIR" -maxdepth 2 -name "*.md" ! -name "MEMORY.md" 2>/dev/null || true)
-  printf '%d' "$total"
+  local total
+  total=$( (find "$MEM_DIR" -maxdepth 2 -name "*.md" ! -name "MEMORY.md" -exec cat {} + 2>/dev/null || true) | wc -c | tr -d ' ')
+  printf '%d' "${total:-0}"
 }

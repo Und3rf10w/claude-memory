@@ -66,8 +66,8 @@ claude /plugin add enhanced-memory@marketplace-name
 
 - **jq** — Required for JSON parsing in hook scripts. Install via `brew install jq` (macOS) or `apt install jq` (Linux).
 - **bash 3.2+** — Compatible with macOS's default bash. No bash 4+ features used.
-- **grep** — Works with both GNU grep (PCRE via `-P`) and BSD grep (falls back to ERE). PCRE is preferred for full pattern coverage.
-- **shasum or sha256sum** — For duplicate detection. macOS has `shasum`; Linux has `sha256sum`. The plugin detects and uses whichever is available.
+- **grep** — Any POSIX grep (BSD, GNU, BusyBox). Patterns use only `-E` (POSIX ERE) and `-F`, so behavior is identical across them.
+- **perl** — For duplicate detection and split-edit projection (one process each, regardless of memory file count). Preinstalled on macOS and most Linux distributions; if missing, those two checks are skipped.
 
 ## Plugin Structure
 
@@ -78,7 +78,7 @@ enhanced-memory/
 ├── hooks/
 │   └── hooks.json               # Hook configuration (PreToolUse, PostToolUse)
 ├── scripts/
-│   ├── lib.sh                   # Shared library (memory dir resolution, threat scanning, hashing)
+│   ├── lib.sh                   # Shared library (memory dir resolution, threat scanning, stats)
 │   ├── memory-guard.sh          # PreToolUse: security scan + duplicate check + split-edit protection
 │   ├── memory-bash-guard.sh     # PreToolUse: heuristic guard for Bash writes to memory files
 │   ├── memory-stats.sh          # PostToolUse: stats logging + capacity nudge (>80%)
@@ -130,7 +130,7 @@ The `scan_for_threats()` function in `lib.sh` mirrors [Hermes Agent's `_scan_mem
 - Null bytes (binary content)
 - Invisible Unicode: zero-width spaces (`U+200B`-`U+200D`), word joiner (`U+2060`), BOM (`U+FEFF`), bidi overrides (`U+202A`-`U+202E`)
 
-The scanner detects `grep -P` (PCRE) availability at runtime. When unavailable (macOS BSD grep), it falls back to POSIX ERE patterns using `[[:space:]]` and `[[:alnum:]_]` character classes instead of `\s` and `\w`.
+Patterns are POSIX ERE using `[[:space:]]` and `[[:alnum:]_]` character classes instead of `\s` and `\w`, and invisible Unicode is matched as fixed UTF-8 byte sequences, so the scan behaves the same with BSD, GNU, and BusyBox grep.
 
 ### Why Scan for Credentials?
 
@@ -245,9 +245,9 @@ The original design used a `Stop` hook to warn about capacity. Testing revealed 
 All scripts target bash 3.2+ (macOS default) with no bash 4+ features:
 - No `$'\uXXXX'` Unicode escapes — uses `printf '\xNN'` UTF-8 byte sequences instead
 - No associative arrays, `readarray`, or `mapfile`
-- `grep -P` (PCRE) detected at runtime with automatic ERE fallback using POSIX character classes
-- `shasum` / `sha256sum` detected at runtime with automatic fallback
-- `realpath` used with fallback to raw string comparison when unavailable
+- POSIX ERE / fixed-string `grep` only (no `grep -P`), using POSIX character classes
+- No per-file process spawns: duplicate detection and stats each use a fixed number of processes, so hook latency doesn't grow with the number of memory files
+- Paths are resolved with `realpath` (not the GNU-only `realpath -m`); for a file that doesn't exist yet, its nearest existing ancestor is resolved, so symlinks in the memory dir path are handled for new files too. Falls back to raw string comparison when `realpath` is unavailable
 - `awk 'END{print NR}'` instead of `wc -l` (which undercounts files without trailing newlines)
 
 ## Known Limitations
@@ -260,4 +260,4 @@ All scripts target bash 3.2+ (macOS default) with no bash 4+ features:
 
 4. **Cross-plugin hook ordering**: When multiple plugins register `PreToolUse` hooks on `Write|Edit`, execution order is undefined. If another plugin blocks a write first, `memory-guard.sh` may not run — but the net outcome (blocked write) is still safe.
 
-5. **`grep -E` pattern coverage**: On systems where `grep -P` is unavailable (macOS BSD grep without Homebrew), the ERE fallback patterns cover all injection and exfiltration patterns using POSIX character classes. However, some edge-case regex behaviors may differ between PCRE and ERE engines.
+5. **Hook timeouts fail open**: If a hook outlives its timeout (10s for `Write`/`Edit`, 5s for `Bash`), Claude Code kills it and lets the tool call proceed unchecked. Each hook runs a fixed number of processes however many memory files exist, so this takes extreme system load. The Bash guard exits without starting `jq` or `grep` unless the hook input contains `memory`.

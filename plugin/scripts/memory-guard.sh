@@ -16,8 +16,16 @@ fi
 
 HOOK_INPUT=$(cat)
 
-TOOL_NAME=$(printf '%s' "$HOOK_INPUT" | jq -r '.tool_name // ""')
-FILE_PATH=$(printf '%s' "$HOOK_INPUT" | jq -r '.tool_input.file_path // ""')
+# This hook runs before every Write/Edit, memory or not, so the routing fields
+# come from a single jq. A tool name never contains a newline: the first line
+# is the name and the rest is the path. An empty path leaves no newline at
+# all, since $() strips trailing ones.
+ROUTE=$(printf '%s' "$HOOK_INPUT" | jq -r '"\(.tool_name // "")\n\(.tool_input.file_path // "")"')
+TOOL_NAME=${ROUTE%%$'\n'*}
+case "$ROUTE" in
+  *$'\n'*) FILE_PATH=${ROUTE#*$'\n'} ;;
+  *) FILE_PATH="" ;;
+esac
 
 if [[ -z "$FILE_PATH" ]]; then
   exit 0
@@ -84,34 +92,51 @@ if [[ "$TOOL_NAME" == "Edit" && -f "$FILE_PATH" ]]; then
   fi
 fi
 
-# Duplicate check (Write only)
-# Note: $CONTENT has trailing newlines stripped by $() command substitution.
-# To compare consistently, we normalize file contents the same way: read via
-# cat inside $(), which also strips trailing newlines, then hash both sides.
+# Duplicate check (Write only): one perl pass over the target and every other
+# *.md (depth <= 2, except MEMORY.md). A per-file loop of cat + shasum (itself
+# a perl script on macOS) + cut costs a few process spawns per memory file:
+# at a few hundred files the hook outran its timeout and the write went
+# through unchecked. $CONTENT lost NULs and trailing newlines to $(); file
+# contents get the same normalization, then compare directly, no hashing.
+# Fail-open on error (no duplicate reported), like the projection above.
 if [[ "$TOOL_NAME" == "Write" ]]; then
-  CONTENT_HASH=$(printf '%s' "$CONTENT" | compute_hash)
+  DUPLICATE=$(printf '%s' "$CONTENT" | perl -e '
+    undef $/;
+    my ($dir, $self) = @ARGV;
+    my $want = <STDIN>; $want = "" unless defined $want;
+    sub same {
+      open(my $fh, "<", $_[0]) or return 0;
+      my $d = <$fh>; $d = "" unless defined $d;
+      $d =~ tr/\0//d; $d =~ s/\n+\z//;
+      return $d eq $want;
+    }
+    sub walk {
+      my ($d, $depth) = @_;
+      opendir(my $dh, $d) or return;
+      for my $e (readdir $dh) {
+        next if $e eq "." || $e eq "..";
+        my $p = "$d/$e";
+        if ($e =~ /\.md\z/ && $e ne "MEMORY.md" && $p ne $self && -f $p && same($p)) {
+          print "other:$e"; exit;
+        }
+        walk($p, $depth + 1) if $depth < 2 && -d $p && !-l $p;
+      }
+    }
+    if (-f $self && same($self)) { print "self"; exit; }
+    walk($dir, 1);
+  ' "$MEM_DIR" "$FILE_PATH" 2>/dev/null || true)
 
-  if [[ -f "$FILE_PATH" ]]; then
-    existing_hash=$(printf '%s' "$(cat "$FILE_PATH")" | compute_hash)
-    if [[ "$existing_hash" == "$CONTENT_HASH" ]]; then
+  case "$DUPLICATE" in
+    self)
       jq -n '{"decision": "block", "reason": "enhanced-memory: Duplicate write blocked — this memory file already contains exactly this content."}'
       exit 0
-    fi
-  fi
-
-  # Check other .md files in MEM_DIR for identical content
-  while IFS= read -r other_file; do
-    if [[ "$other_file" == "$FILE_PATH" ]]; then
-      continue
-    fi
-    other_hash=$(printf '%s' "$(cat "$other_file")" | compute_hash)
-    if [[ "$other_hash" == "$CONTENT_HASH" ]]; then
-      other_name=$(basename "$other_file")
-      jq -n --arg name "$other_name" \
+      ;;
+    other:*)
+      jq -n --arg name "${DUPLICATE#other:}" \
         '{"decision": "block", "reason": ("enhanced-memory: Duplicate write blocked — identical content already exists in memory file " + $name + ".")}'
       exit 0
-    fi
-  done < <(find "$MEM_DIR" -maxdepth 2 -name "*.md" ! -name "MEMORY.md" 2>/dev/null || true)
+      ;;
+  esac
 fi
 
 exit 0
